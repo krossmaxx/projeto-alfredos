@@ -102,3 +102,14 @@ test('normalizeGupyJob converte o formato da API e limpa o HTML da descrição',
 test('htmlToText converte quebras e entidades', () => {
   assert.equal(htmlToText('Linha 1<br>Linha&nbsp;2'), 'Linha 1\nLinha 2');
 });
+
+test('palavrasObrigatoriasNoTitulo deixa passar só vagas da área', () => {
+  const base = { type: 'vacancy_type_effective', workplace: 'remoto', publishedAt: new Date().toISOString() };
+  const jobs = [
+    { ...base, id: '1', title: 'Analista de Social Media' },
+    { ...base, id: '2', title: 'Assistente de Marketing' },
+    { ...base, id: '3', title: 'Editor de Vídeo Jr' }
+  ];
+  const config = { local: { cidade: 'Rio de Janeiro', estado: 'Rio de Janeiro', siglaEstado: 'RJ' }, palavrasObrigatoriasNoTitulo: ['social media', 'video'] };
+  assert.deepEqual(filterJobs(jobs, config).map((job) => job.id).sort(), ['1', '3']);
+});

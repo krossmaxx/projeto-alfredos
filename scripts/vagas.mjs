@@ -77,10 +77,13 @@ export function dedupeById(jobs) {
 export function filterJobs(jobs, config, now = new Date()) {
   const excludedTypes = new Set(config.tiposExcluidos ?? []);
   const excludedWords = config.palavrasExcluidasNoTitulo ?? [];
+  // Lista vazia = sem exigência. Com itens, o título precisa ter ao menos um deles.
+  const requiredWords = config.palavrasObrigatoriasNoTitulo ?? [];
 
   return dedupeById(jobs)
     .filter((job) => !excludedTypes.has(job.type))
     .filter((job) => !hasExcludedTitleWord(job.title, excludedWords))
+    .filter((job) => requiredWords.length === 0 || hasExcludedTitleWord(job.title, requiredWords))
     .filter((job) => matchesLocation(job, config.local))
     .filter((job) => isRecent(job, config.diasMaximosDesdePublicacao ?? 7, now))
     .sort((a, b) => timestamp(b.publishedAt) - timestamp(a.publishedAt));
