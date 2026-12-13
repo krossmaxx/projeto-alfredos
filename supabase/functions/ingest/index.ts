@@ -1,6 +1,11 @@
+// Edge Function `ingest`: recebe mensagens assinadas dos bots e grava no banco.
+// Toda a regra (assinatura, prazo, tamanho, contrato) está em ../_shared/ingest-core.mjs, testada no Node.
+// Esta função é chamada pelo GitHub Actions sem JWT do Supabase (verify_jwt = false em config.toml);
+// quem autentica é a assinatura HMAC com ALFREDOS_INGEST_SECRET.
+
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { handleIngest } from '../_shared/ingest-core.mjs';
-import { MAX_STATE_BYTES } from '../_shared/contract.mjs';
+import { MAX_BODY_BYTES } from '../_shared/contract.mjs';
 import { SIGNATURE_HEADER, TIMESTAMP_HEADER } from '../_shared/signature.mjs';
 import { failureData, pushData, urgentPush } from '../_shared/push.mjs';
 import { createFcmClient, parseServiceAccount } from '../_shared/fcm.mjs';
@@ -14,9 +19,11 @@ const supabase = createClient(supabaseUrl, serviceKey, {
   auth: { persistSession: false, autoRefreshToken: false }
 });
 
+// Push (etapa 5). Sem o secret FCM_SERVICE_ACCOUNT, as mensagens continuam sendo gravadas e só não avisam.
 const fcmAccount = parseServiceAccount(Deno.env.get('FCM_SERVICE_ACCOUNT') ?? '');
 const fcm = fcmAccount ? createFcmClient(fcmAccount) : null;
 
+/** Avisa os aparelhos do dono sobre uma mensagem nova. Nunca lança erro: falha de push não desfaz a gravação. */
 function pushNew(owner: string, message: Record<string, unknown>, id: string) {
   return sendToDevices(owner, pushData(message as { bot: string; kind: string; title: string }, id));
 }
@@ -39,6 +46,7 @@ async function sendToDevices(owner: string, data: Record<string, string> | null)
   }
 }
 
+/** Arquiva o que perdeu a utilidade (regra em cleanup_messages). Nunca lança erro. */
 async function cleanup(owner: string) {
   try {
     const { data, error } = await supabase.rpc('cleanup_messages', { p_owner: owner });
@@ -49,6 +57,7 @@ async function cleanup(owner: string) {
   }
 }
 
+/** Mantém a função viva até o push terminar, depois de já ter respondido ao bot. */
 function inBackground(task: Promise<unknown>) {
   const runtime = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
   if (runtime) runtime.waitUntil(task);
@@ -83,15 +92,6 @@ const db = {
     const row = first(data) as { message_id: string | null; changed: boolean };
     return { id: row.message_id, changed: row.changed };
   },
-  async getState(owner: string, bot: string, name: string) {
-    const { data, error } = await supabase.from('bot_state').select('value').eq('owner_id', owner).eq('bot', bot).eq('name', name).maybeSingle();
-    if (error) throw error;
-    return (data?.value as Record<string, unknown> | undefined) ?? null;
-  },
-  async putState(owner: string, bot: string, name: string, value: Record<string, unknown>) {
-    const { error } = await supabase.from('bot_state').upsert({ owner_id: owner, bot, name, value }, { onConflict: 'owner_id,bot,name' });
-    if (error) throw error;
-  },
   async recordRun(owner: string, run: Record<string, unknown>) {
     const { data, error } = await supabase.rpc('record_bot_run', {
       p_owner: owner,
@@ -104,7 +104,9 @@ const db = {
       p_details: run.details ?? {}
     });
     if (error) throw error;
+    // Canal "Saúde dos bots": uma execução que falhou avisa o celular, sem detalhe do erro.
     if (run.status === 'failure') inBackground(sendToDevices(owner, failureData(run.bot as string)));
+    // Limpeza automática da caixa (notícias antigas, jogos encerrados, relatórios velhos).
     if (run.status === 'success') inBackground(cleanup(owner));
     return { id: data as string };
   }
@@ -115,6 +117,7 @@ const respond = (status: number, body: unknown) =>
 
 Deno.serve(async (req) => {
   if (!secret || !ownerId || !supabaseUrl || !serviceKey) {
+    // Só os nomes das variáveis ausentes vão para o log, nunca os valores.
     const missing = Object.entries({
       ALFREDOS_INGEST_SECRET: secret,
       ALFREDOS_OWNER_ID: ownerId,
@@ -126,7 +129,7 @@ Deno.serve(async (req) => {
   }
 
   const declared = Number(req.headers.get('content-length') ?? '0');
-  if (declared > MAX_STATE_BYTES) return respond(413, { error: 'payload_too_large' });
+  if (declared > MAX_BODY_BYTES) return respond(413, { error: 'payload_too_large' });
 
   const bodyText = req.method === 'POST' ? await req.text() : '';
   const result = await handleIngest(

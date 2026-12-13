@@ -10,6 +10,7 @@ import java.text.NumberFormat;
 import java.util.Date;
 import java.util.Locale;
 
+/** Contribuições do GitHub, na tela inicial e (onde o Android permite) na tela de bloqueio. */
 public class GitHubWidget extends AppWidgetProvider {
     static final long STALE_MS = 30 * 60_000L;
 
@@ -47,6 +48,7 @@ public class GitHubWidget extends AppWidgetProvider {
         }
     }
 
+    /** Quantas semanas cabem, mantendo os quadradinhos do tamanho que a altura permite. */
     private static int weeksFor(Bundle options) {
         int width = options != null ? options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250) : 250;
         int height = options != null ? options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 110) : 110;

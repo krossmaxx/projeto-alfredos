@@ -1,16 +1,15 @@
 import { useNavigate } from 'react-router';
 import type { ReactNode } from 'react';
 import {
-  BOT_KEYS, LABELS, RUN_LABEL, SCHEDULE_LABEL, alertCount, botHealth, cardKicker, cardNote, dashboardData, dayLabel, directLink, gameCta, greeting,
-  isAlertGroup, joinPt, latestRuns, needsAttention, storeOffers,
+  BOT_KEYS, LABELS, RUN_LABEL, cardKicker, cardNote, dashboardData, dayLabel, directLink, gameCta, greeting, joinPt, latestRuns,
   mediaUrl, phrase, plural, timeLabel, type BotKey, type BotRun, type Msg
 } from '../lib/model';
 import { messagePath, pathFor } from '../lib/routes';
 import { useSetState } from '../lib/data';
 import { isNative } from '../lib/native';
 import { BotArtwork, Badge, CardMedia, DealTag, Icon, SentinelArt, Thumb } from './ui';
-import { ApplicationsSummary } from './Applications';
 
+/** Jogo disponível abre a loja (e conta como lido); o resto abre o detalhe no app. */
 function DashLink({ m, className, children }: { m: Msg; className: string; children: ReactNode }) {
   const navigate = useNavigate();
   const setState = useSetState();
@@ -80,14 +79,12 @@ export function Dashboard({ messages, runs }: { messages: Msg[]; runs: BotRun[] 
   const data = dashboardData(messages);
   const lastRuns = latestRuns(runs);
   const runText = (run?: BotRun) => (run ? `${dayLabel(new Date(run.started_at))} · ${timeLabel(new Date(run.started_at))}` : 'Ainda sem execução registrada');
-  const health = BOT_KEYS.map((bot) => ({ bot, run: lastRuns.get(bot), state: botHealth(bot, lastRuns.get(bot)) }));
-  const attention = health.filter((item) => needsAttention(item.state)).length;
 
   const week = (
     <section className="dash-section" aria-labelledby="week-title">
       <div className="section-head"><h2 id="week-title">Nesta semana</h2><p>Um retrato dos quatro Alfredos nos últimos 7 dias</p></div>
       <div className="week-rail">
-        {(['game', 'news', 'job', 'security'] as BotKey[]).map((bot) => (
+        {(['security', 'job', 'game', 'news'] as BotKey[]).map((bot) => (
           <button key={bot} type="button" className={`week-item bot-${bot}`} onClick={() => navigate(pathFor(bot))}>
             <span className="week-art" aria-hidden="true"><svg><use href={`#b-${bot}`} /></svg></span>
             <span className="week-label"><Badge bot={bot} /><span><span className="who">Alfredo</span><strong>{LABELS[bot]}</strong></span></span>
@@ -100,32 +97,9 @@ export function Dashboard({ messages, runs }: { messages: Msg[]; runs: BotRun[] 
     </section>
   );
 
-  const wishlist = data.wishlist.length > 0 && (
-    <section className="dash-section wish-section" aria-labelledby="wish-title">
-      <div className="section-head">
-        <div><h2 id="wish-title">Sua lista de desejos</h2><p>Jogos que você quer, em promoção agora</p></div>
-        <button type="button" className="filter-btn" onClick={() => navigate(pathFor('game'))}>Ver no Gamer</button>
-      </div>
-      <div className="wish-grid">
-        {data.wishlist.map((m) => (
-          <DashLink key={m.id} m={m} className={`wish-card bot-${m.bot}`}>
-            <span className="wish-cover"><CardMedia m={m} /></span>
-            <span className="wish-copy">
-              <span className="mini-kicker">{m.p.historical_low ? 'Menor preço já visto' : `${m.p.discount ?? ''}% de desconto`}</span>
-              <strong>{m.title}</strong>
-              <span className="price-row"><b>{m.p.price}</b>{m.p.discount ? <em className="wish">-{m.p.discount}%</em> : null}{m.p.regular_price && <s>{m.p.regular_price}</s>}</span>
-              <small>{[m.p.store ? `na ${m.p.store}` : '', storeOffers(m).length > 1 ? `${storeOffers(m).length} lojas em promoção` : ''].filter(Boolean).join(' · ')}</small>
-              <span className="wish-cta">{storeOffers(m).length > 1 ? 'Comparar lojas' : gameCta(m)}<Icon name={directLink(m) ? 'i-external' : 'i-chevron'} /></span>
-            </span>
-          </DashLink>
-        ))}
-      </div>
-    </section>
-  );
-
   return (
     <div className="dashboard">
-      {wishlist}
+      {/* Na web, o retrato dos quatro Alfredos vem logo abaixo do "Eu sou o Alfredo". */}
       {!isNative && week}
       <section className="dash-section" aria-labelledby="focus-title">
         <div className="section-head"><h2 id="focus-title">Em foco</h2><p>O que vale abrir primeiro</p></div>
@@ -138,7 +112,7 @@ export function Dashboard({ messages, runs }: { messages: Msg[]; runs: BotRun[] 
                 <DealTag m={m} />
                 <span className="feature-card-copy">
                   <span className="mini-kicker">{cardKicker(m)}</span>
-                  <strong>{m.kind !== 'security_alert' ? m.title : isAlertGroup(m) ? `${alertCount(m)} alertas num repositório` : m.p.alert_type === 'update' ? 'Atualização recomendada' : 'Dependência vulnerável'}</strong>
+                  <strong>{m.kind === 'security_alert' ? (m.p.alert_type === 'update' ? 'Atualização recomendada' : 'Dependência vulnerável') : m.title}</strong>
                   <small>{m.kind === 'news' ? m.summary : cardNote(m)}</small>
                   <span className="card-bot"><Badge bot={m.bot} size="sm" />Alfredo {LABELS[m.bot]}</span>
                 </span>
@@ -149,8 +123,6 @@ export function Dashboard({ messages, runs }: { messages: Msg[]; runs: BotRun[] 
       </section>
 
       {isNative && week}
-
-      <ApplicationsSummary messages={messages} />
 
       <section className="dash-section dashboard-columns" aria-label="Atividade e funcionamento dos bots">
         <div className="dash-panel">
@@ -169,18 +141,18 @@ export function Dashboard({ messages, runs }: { messages: Msg[]; runs: BotRun[] 
           {data.shown.length === 0 && <p className="section-empty">Nada na caixa por enquanto.</p>}
         </div>
         <aside className="bot-panel">
-          <h2>{attention === 0 ? 'Os bots estão ativos' : attention === 1 ? 'Um bot precisa de atenção' : `${attention} bots precisam de atenção`}</h2>
+          <h2>Os bots estão ativos</h2>
           <p>Última execução registrada de cada um.</p>
-          {health.map(({ bot, run, state }) => (
-            <div key={bot} className="agent-status">
-              <Badge bot={bot} />
-              <span>
-                <span className="bot-name">Alfredo {LABELS[bot]}</span>
-                <span className="bot-last">{runText(run)}{state === 'stale' && ` · ${SCHEDULE_LABEL[bot]}`}</span>
-              </span>
-              <span className={`run-state ${state}`}>{RUN_LABEL[state]}</span>
-            </div>
-          ))}
+          {BOT_KEYS.map((bot) => {
+            const run = lastRuns.get(bot);
+            return (
+              <div key={bot} className="agent-status">
+                <Badge bot={bot} />
+                <span><span className="bot-name">Alfredo {LABELS[bot]}</span><span className="bot-last">{runText(run)}</span></span>
+                {run && <span className={`run-state ${run.status}`}>{RUN_LABEL[run.status]}</span>}
+              </div>
+            );
+          })}
         </aside>
       </section>
     </div>

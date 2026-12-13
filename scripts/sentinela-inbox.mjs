@@ -1,12 +1,16 @@
-import { createHash } from 'node:crypto';
+// Alfredo Sentinela -> app: um relatório por execução e um alerta por achado inédito.
+// O bot entrega os dados já calculados (severidade, versão que corrige etc.) e a chave
+// com o mesmo hash do histórico, para que os logs públicos não revelem repositórios.
 
 import { clip } from './app-inbox.mjs';
 
 const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN'];
 const count = (value) => (Number.isInteger(value) && value >= 0 ? Math.min(value, 1_000_000) : 0);
-const MAX_GROUP = 25;
-const PRIORITY_RANK = { high: 0, normal: 1, low: 2 };
 
+/**
+ * @param {object} summary saída de buildSummary do bot
+ * @param {{ runKey: string, date?: Date }} options
+ */
 export function buildReportMessage(summary, { runKey, date = new Date() }) {
   const day = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' }).format(date);
   const parts = [
@@ -40,6 +44,14 @@ export function buildReportMessage(summary, { runKey, date = new Date() }) {
   };
 }
 
+/**
+ * @param {{
+ *   key: string, type: 'vulnerability' | 'update', critical?: boolean,
+ *   repository: string, repositoryUrl?: string, severity?: string,
+ *   dependency: string, ecosystem: string, installed: string, fixed?: string,
+ *   latest?: string, updateKind?: string, advisoryIds?: string[], file?: string
+ * }} alert
+ */
 export function buildAlertMessage(alert) {
   const vulnerability = alert.type === 'vulnerability';
   const severity = SEVERITIES.includes(alert.severity) ? alert.severity : vulnerability ? 'UNKNOWN' : undefined;
@@ -80,63 +92,6 @@ export function buildAlertMessage(alert) {
       advisory_url: vulnerability && advisoryIds[0] ? `https://osv.dev/vulnerability/${encodeURIComponent(advisoryIds[0])}` : undefined,
       file: clip(alert.file, 300),
       recommendation
-    }
-  };
-}
-
-export function buildAlertMessages(alerts) {
-  const byRepository = new Map();
-  for (const alert of alerts) {
-    const list = byRepository.get(alert.repository) ?? [];
-    list.push(alert);
-    byRepository.set(alert.repository, list);
-  }
-  return [...byRepository.values()]
-    .map((group) => (group.length === 1 ? buildAlertMessage(group[0]) : buildAlertGroupMessage(group)))
-    .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
-}
-
-export function buildAlertGroupMessage(alerts) {
-  const messages = alerts.slice(0, MAX_GROUP).map(buildAlertMessage);
-  const main = messages.toSorted((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority])[0];
-  const vulnerabilities = messages.filter((message) => message.payload.alert_type === 'vulnerability').length;
-  const updates = messages.length - vulnerabilities;
-  const repository = main.payload.repository;
-  const parts = [
-    vulnerabilities ? `${vulnerabilities} ${vulnerabilities === 1 ? 'vulnerabilidade' : 'vulnerabilidades'}` : '',
-    updates ? `${updates} ${updates === 1 ? 'atualização' : 'atualizações'}` : ''
-  ].filter(Boolean);
-  const worst = main.payload.alert_type === 'vulnerability'
-    ? ` A mais grave: ${main.payload.dependency} (${main.payload.severity}).`
-    : '';
-  const keys = alerts.map((alert) => alert.key).toSorted().join('|');
-
-  return {
-    schema_version: 1,
-    bot: 'sentinela',
-    kind: 'security_alert',
-    source_key: `alerts:${createHash('sha256').update(keys).digest('hex').slice(0, 40)}`,
-    title: clip(`${messages.length} alertas em ${repository}`, 300),
-    summary: clip(`${parts.join(' e ')}.${worst}`, 2000),
-    priority: main.priority,
-    payload: {
-      ...main.payload,
-      recommendation: vulnerabilities
-        ? 'Atualize primeiro as dependências vulneráveis, da mais grave para a menos grave, e rode os testes do projeto.'
-        : 'Planeje as atualizações e valide os testes do projeto.',
-      alert_count: messages.length,
-      alerts: messages.map(({ payload }) => ({
-        alert_type: payload.alert_type,
-        severity: payload.severity,
-        dependency: payload.dependency,
-        ecosystem: payload.ecosystem,
-        installed_version: payload.installed_version,
-        fixed_version: payload.fixed_version,
-        latest_version: payload.latest_version,
-        update_type: payload.update_type,
-        advisory_url: payload.advisory_url,
-        file: payload.file
-      }))
     }
   };
 }

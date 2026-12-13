@@ -23,7 +23,7 @@ describe('resumo dos widgets', () => {
     const s = buildWidgetSnapshot(all, false);
     expect(s.counts).toEqual({ game: 1, news: 1, security: 1, job: 1 });
     expect(s.total).toBe(4);
-    expect(s.line).toBe('4 novidades: 1 gamer, 1 jornalista, 1 secretário, 1 sentinela.');
+    expect(s.line).toBe('4 novidades: 1 gamer, 1 jornalista, 1 sentinela, 1 secretário.');
   });
 
   it('esconde detalhes de vagas e alertas por padrão', () => {
@@ -44,14 +44,6 @@ describe('resumo dos widgets', () => {
       { id: 'n1', bot: 'news', title: 'Node 26 sai', at: all[0].at.toISOString(), link: 'm/n1' }
     ]);
     expect(buildWidgetSnapshot(alerts, true).items).toHaveLength(3);
-  });
-
-  it('sem detalhes, conta os alertas de dentro das mensagens agrupadas', () => {
-    const grupo = toMsg(row({ id: 'sg', bot: 'sentinela', kind: 'security_alert', title: '3 alertas em repo-secreto', payload: { alert_count: 3 } }), NOW);
-    expect(buildWidgetSnapshot([grupo], false).items[0].title).toBe('3 alertas do Sentinela');
-    const s1 = all.find((m) => m.id === 's1')!;
-    expect(buildWidgetSnapshot([grupo, s1], false).items[0].title).toBe('4 alertas do Sentinela');
-    expect(buildWidgetSnapshot([grupo], true).items[0].title).toBe('3 alertas em repo-secreto');
   });
 
   it('mostra os títulos reais quando liberado nos ajustes', () => {

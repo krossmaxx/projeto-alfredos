@@ -1,3 +1,7 @@
+// Contrato de publicação dos Alfredos (schema_version 1).
+// Módulo sem dependências: roda no Node (bots, testes) e no Deno (Edge Function `ingest`).
+// Tudo o que chega é texto; nada aqui é HTML. Campos desconhecidos são rejeitados.
+
 export const SCHEMA_VERSION = 1;
 export const BOTS = Object.freeze(['jornalista', 'gamer', 'sentinela', 'secretario']);
 export const KINDS_BY_BOT = Object.freeze({
@@ -9,8 +13,9 @@ export const KINDS_BY_BOT = Object.freeze({
 export const PRIORITIES = Object.freeze(['high', 'normal', 'low']);
 export const RUN_STATUSES = Object.freeze(['running', 'success', 'failure']);
 export const MAX_BODY_BYTES = 64 * 1024;
-export const MAX_STATE_BYTES = 768 * 1024;
-const STATE_NAME = /^[a-z][a-z0-9-]{2,59}$/;
+
+// ---------- Validadores básicos ----------
+// Cada validador recebe (valor, caminho, erros) e devolve o valor normalizado (ou undefined).
 
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
@@ -46,19 +51,6 @@ function integer(min, max, { required = false } = {}) {
     return value;
   };
   validator.required = required;
-  return validator;
-}
-
-function bool() {
-  const validator = (value, path, errors) => {
-    if (value === undefined || value === null) return undefined;
-    if (typeof value !== 'boolean') {
-      errors.push(`${path}: deve ser true ou false`);
-      return undefined;
-    }
-    return value;
-  };
-  validator.required = false;
   return validator;
 }
 
@@ -164,6 +156,8 @@ function object(fields, { required = false } = {}) {
   return validator;
 }
 
+// ---------- Payload por tipo ----------
+
 const count = () => integer(0, 1_000_000);
 
 export const PAYLOADS = Object.freeze({
@@ -193,7 +187,8 @@ export const PAYLOADS = Object.freeze({
   }, { required: true }),
 
   game: object({
-    offer: oneOf(['free', 'discount', 'wishlist']),
+    // "free" (padrão): jogo grátis. "discount": promoção boa de um jogo pago.
+    offer: oneOf(['free', 'discount']),
     store: text(60),
     platforms: text(200),
     url: url({ required: true }),
@@ -204,15 +199,7 @@ export const PAYLOADS = Object.freeze({
     discount: integer(1, 100),
     rating: integer(0, 100),
     reviews: count(),
-    metacritic: integer(0, 100),
-    historical_low: bool(),
-    offers: list(object({
-      store: text(60, { required: true }),
-      price: text(40),
-      regular_price: text(40),
-      discount: integer(1, 100),
-      url: url({ required: true })
-    }), 8)
+    metacritic: integer(0, 100)
   }, { required: true }),
 
   job: object({
@@ -224,7 +211,6 @@ export const PAYLOADS = Object.freeze({
     reason: text(1200, { required: true }),
     url: url(),
     published_at: isoDate(),
-    application_deadline: isoDate(),
     texts: object({
       professional_summary: text(1500),
       interest_areas: text(600),
@@ -247,20 +233,7 @@ export const PAYLOADS = Object.freeze({
     advisory_ids: list(text(80, { required: true }), 10),
     advisory_url: url(),
     file: text(300),
-    recommendation: text(600),
-    alert_count: integer(1, 1000),
-    alerts: list(object({
-      alert_type: oneOf(['vulnerability', 'update'], { required: true }),
-      severity: oneOf(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN']),
-      dependency: text(200, { required: true }),
-      ecosystem: text(60),
-      installed_version: text(100),
-      fixed_version: text(100),
-      latest_version: text(100),
-      update_type: text(20),
-      advisory_url: url(),
-      file: text(300)
-    }), 25)
+    recommendation: text(600)
   }, { required: true }),
 
   security_report: object({
@@ -278,6 +251,8 @@ export const PAYLOADS = Object.freeze({
   }, { required: true })
 });
 
+// ---------- Envelopes ----------
+
 const SOURCE_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,199}$/;
 
 function sourceKey(value, path, errors) {
@@ -288,6 +263,7 @@ function sourceKey(value, path, errors) {
   return value;
 }
 
+/** Valida uma mensagem publicada por um bot. Devolve { ok, value, errors }. */
 export function validateMessage(input) {
   const errors = [];
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -336,6 +312,12 @@ const runSchema = object({
   })
 }, { required: true });
 
+/**
+ * Valida o corpo de uma chamada ao `ingest`:
+ * - { op: "publish", message }
+ * - { op: "expire", bot, source_key }  (ex.: jogo cuja promoção acabou)
+ * - { op: "run", run }                 (início/fim de execução de um bot)
+ */
 export function validateRequest(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { ok: false, errors: ['corpo: deve ser um objeto JSON'] };
@@ -364,16 +346,5 @@ export function validateRequest(input) {
     return errors.length ? { ok: false, errors } : { ok: true, value: { op, run } };
   }
 
-  if (op === 'state_get' || op === 'state_put') {
-    const errors = extra(op === 'state_get' ? ['op', 'bot', 'name'] : ['op', 'bot', 'name', 'value']);
-    const bot = oneOf(BOTS, { required: true })(input.bot, 'bot', errors);
-    const name = typeof input.name === 'string' && STATE_NAME.test(input.name) ? input.name : undefined;
-    if (!name) errors.push('name: use 3 a 60 caracteres entre letras minúsculas, números e "-"');
-    const value = input.value;
-    if (op === 'state_put' && (!value || typeof value !== 'object' || Array.isArray(value))) errors.push('value: deve ser um objeto');
-    if (errors.length) return { ok: false, errors };
-    return { ok: true, value: op === 'state_get' ? { op, bot, name } : { op, bot, name, value } };
-  }
-
-  return { ok: false, errors: ['op: deve ser publish, expire, run, state_get ou state_put'] };
+  return { ok: false, errors: ['op: deve ser publish, expire ou run'] };
 }

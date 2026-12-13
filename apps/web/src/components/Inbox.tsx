@@ -1,17 +1,18 @@
+// Caixa de entrada em vitrine: prateleiras Novas / Já lidas / Ofertas encerradas,
+// cartões que abrem no lugar, seleção em lote e enquadramento do cartão aberto.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  LABELS, cardKicker, dayLabel, isSale, isWishlist, plural, shelves, storeOffers, sourceOf, timeLabel, visibleMessages,
+  LABELS, cardKicker, dayLabel, plural, shelves, sourceOf, timeLabel, visibleMessages,
   type BotKey, type Category, type Msg, type StateField, type ViewFilter
 } from '../lib/model';
-import { Link } from 'react-router';
 import { useSetState } from '../lib/data';
-import { APPLICATIONS_PATH } from '../lib/routes';
 import { Badge, CardMedia, DealTag, Icon, useToast } from './ui';
 import { Detail } from './Detail';
 import { swipeEntering } from '../lib/swipeNav';
 
 interface InboxProps {
   category: Category;
+  /** Alfredo usado como filtro dentro de Salvos ou Arquivo. */
   bot?: BotKey | null;
   messages: Msg[];
   initialFilter?: ViewFilter['filter'];
@@ -24,6 +25,7 @@ const TOAST_TEXT: Record<StateField, [string, string]> = {
   archived: ['Mensagem arquivada', 'Mensagem restaurada']
 };
 
+// Posição real na página (offsetTop ignora as animações de entrada dos cartões).
 const pageTop = (el: HTMLElement | null) => { let y = 0; for (let node = el; node; node = node.offsetParent as HTMLElement | null) y += node.offsetTop; return y; };
 
 export function Inbox({ category, bot = null, messages, initialFilter = 'all', initialOpen = null }: InboxProps) {
@@ -37,19 +39,23 @@ export function Inbox({ category, bot = null, messages, initialFilter = 'all', i
   const [open, setOpen] = useState<string | null>(initialOpen);
   const [snapId, setSnapId] = useState<string | null>(null);
   const [opened, setOpened] = useState<Set<string>>(new Set(initialOpen ? [initialOpen] : []));
+  // Mensagens lidas nesta visita ficam em "Novas" até trocar de tela, para o cartão não pular de lugar.
   const [pinned, setPinned] = useState<Set<string>>(new Set(initialOpen ? [initialOpen] : []));
+  // Entrando pelo arraste de seção, a tela inteira já anima: os cartões não fazem a cascata por cima.
   const [animate, setAnimate] = useState(() => !swipeEntering());
   const spacer = useRef<HTMLDivElement>(null);
+  // Onde estava o cartão tocado, para ele não sair de baixo do dedo quando o anterior fecha.
   const anchor = useRef<{ id: string; top: number } | null>(null);
 
   const visible = useMemo(() => visibleMessages(messages, { category, bot, filter, query, sort, pinned }), [messages, category, bot, filter, query, sort, pinned]);
-  const { wishlist, fresh, seen, ended } = shelves(visible, pinned, { splitWishlist: category === 'game' || category === 'all' });
+  const { fresh, seen, ended } = shelves(visible, pinned);
   const byId = (id: string) => messages.find((m) => m.id === id);
 
   useEffect(() => { const t = window.setTimeout(() => setAnimate(false), 900); return () => window.clearTimeout(t); }, []);
 
   const resetSpacer = () => { if (spacer.current) spacer.current.style.height = '0px'; };
 
+  // Enquadra o cartão aberto logo abaixo da barra superior; um espaço no fim deixa até o último cartão subir.
   const fitCard = useCallback((id: string, behavior: ScrollBehavior = 'smooth') => {
     const go = (how: ScrollBehavior, exact: boolean) => {
       const card = document.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"]`);
@@ -65,6 +71,7 @@ export function Inbox({ category, bot = null, messages, initialFilter = 'all', i
     window.setTimeout(() => go('smooth', true), 560);
   }, []);
 
+  // Mensagem aberta por link (/m/:id): marca como lida e enquadra.
   useEffect(() => {
     if (!initialOpen) return;
     const m = byId(initialOpen);
@@ -73,6 +80,8 @@ export function Inbox({ category, bot = null, messages, initialFilter = 'all', i
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialOpen]);
 
+  // Ao abrir um cartão: primeiro compensa a altura do cartão de cima que fechou (nada "pula"),
+  // depois o fitCard leva o cartão aberto suavemente até logo abaixo da barra superior.
   useLayoutEffect(() => {
     const a = anchor.current;
     anchor.current = null;
@@ -95,6 +104,7 @@ export function Inbox({ category, bot = null, messages, initialFilter = 'all', i
       return;
     }
     if (open === id) { setOpen(null); resetSpacer(); return; }
+    // Ao trocar de cartão, o anterior fecha sem animação para o layout não "andar".
     if (open) setSnapId(open);
     const tapped = document.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"]`);
     anchor.current = tapped ? { id, top: tapped.getBoundingClientRect().top } : null;
@@ -109,6 +119,7 @@ export function Inbox({ category, bot = null, messages, initialFilter = 'all', i
     }
   };
 
+  /** Aplica a mudança e oferece "Desfazer", que volta só as mensagens que de fato mudaram. */
   const undoable = (ids: string[], field: StateField, value: boolean, text: string) => {
     const changed = ids.filter((id) => byId(id)?.[field] !== value);
     setState.mutate({ ids, field, value });
@@ -150,78 +161,29 @@ export function Inbox({ category, bot = null, messages, initialFilter = 'all', i
   const allVisibleChosen = visible.length > 0 && visible.every((m) => chosen.has(m.id));
   let index = 0;
 
-  const openOffer = (m: Msg) => {
-    if (m.read) return;
-    setPinned((prev) => new Set(prev).add(m.id));
-    setState.mutate({ ids: [m.id], field: 'read', value: true });
-  };
-
   const card = (m: Msg) => {
     const isOpen = open === m.id && !selectMode;
     const isNew = !m.read;
     const i = index++;
-    const offer = m.kind === 'game' && !isWishlist(m) && !selectMode ? m.p.url ?? null : null;
-    const deal = isSale(m);
-    const dealNote = [
-      m.p.store ? `na ${m.p.store}` : '',
-      isWishlist(m) ? (storeOffers(m).length > 1 ? `${storeOffers(m).length} lojas em promoção` : '') : m.p.rating ? `${m.p.rating}% positivas` : '',
-      `${dayLabel(m.at).toLowerCase()} · ${timeLabel(m.at)}`
-    ].filter(Boolean);
-    const head = deal ? (
-      <>
-        <span className="deal-cover"><CardMedia m={m} /></span>
-        {selectMode && <span className="select-check"><Icon name="i-check" /></span>}
-        <span className="deal-copy">
-          <span className="showcase-kicker">{isNew && <span className="new-tag">Nova</span>}{cardKicker(m)}</span>
-          <span className="showcase-title">{m.title}</span>
-          <span className="price-row">
-            {m.expired
-              ? <span className="ended-text">Promoção encerrada</span>
-              : <><b>{m.p.price}</b>{m.p.discount ? <em className={isWishlist(m) ? 'wish' : undefined}>-{m.p.discount}%</em> : null}{m.p.regular_price && <s>{m.p.regular_price}</s>}</>}
-          </span>
-          <span className="deal-note">
-            {dealNote.map((part) => <span key={part}>{part}</span>)}
-            {m.saved && <span className="saved-flag"><Icon name="saved" />Salva</span>}
-          </span>
-        </span>
-      </>
-    ) : (
-      <>
-        <CardMedia m={m} />
-        <DealTag m={m} />
-        {selectMode && <span className="select-check"><Icon name="i-check" /></span>}
-        <span className="showcase-copy">
-          <span className="showcase-kicker">{isNew && <span className="new-tag">Nova</span>}{cardKicker(m)}</span>
-          <span className="showcase-title">{m.title}</span>
-          <span className="showcase-summary">{m.summary}</span>
-          <span className="showcase-meta">
-            <span>{dayLabel(m.at)} · {timeLabel(m.at)}</span><span>{sourceOf(m)}</span>
-            {m.saved && <span className="saved-flag"><Icon name="saved" />Salva</span>}
-          </span>
-          <span className="showcase-bot"><Badge bot={m.bot} size="sm" />Alfredo {LABELS[m.bot]}</span>
-        </span>
-      </>
-    );
-    if (offer) {
-      return (
-        <article key={m.id} data-card={m.id}
-          className={['showcase', 'is-link', deal && 'deal-card', `bot-${m.bot}`, isNew ? 'is-new' : 'is-read', m.expired && 'expired', !animate && 'still'].filter(Boolean).join(' ')}
-          style={{ animationDelay: `${Math.min(i, 8) * 45}ms` }}>
-          <a className="showcase-head" href={offer} target="_blank" rel="noopener noreferrer" onClick={() => openOffer(m)}
-            aria-label={`${m.title}: abrir a oferta${m.p.store ? ` na ${m.p.store}` : ''}`}>
-            {head}
-            <span className="showcase-chevron" aria-hidden="true"><Icon name="i-external" /></span>
-          </a>
-        </article>
-      );
-    }
     return (
       <article key={m.id} data-card={m.id}
-        className={['showcase', deal && 'deal-card', `bot-${m.bot}`, isNew ? 'is-new' : 'is-read', isOpen && 'open', chosen.has(m.id) && 'chosen', m.expired && 'expired', !animate && 'still', snapId === m.id && 'snap'].filter(Boolean).join(' ')}
+        className={['showcase', `bot-${m.bot}`, isNew ? 'is-new' : 'is-read', isOpen && 'open', chosen.has(m.id) && 'chosen', m.expired && 'expired', !animate && 'still', snapId === m.id && 'snap'].filter(Boolean).join(' ')}
         style={{ animationDelay: `${Math.min(i, 8) * 45}ms` }}>
         <button type="button" className="showcase-head" onClick={() => toggleCard(m.id)} aria-expanded={isOpen}
           aria-pressed={selectMode ? chosen.has(m.id) : undefined} aria-label={`${selectMode ? 'Selecionar' : isOpen ? 'Fechar' : 'Abrir'}: ${m.title}`}>
-          {head}
+          <CardMedia m={m} />
+          <DealTag m={m} />
+          {selectMode && <span className="select-check"><Icon name="i-check" /></span>}
+          <Badge bot={m.bot} />
+          <span className="showcase-copy">
+            <span className="showcase-kicker">{isNew && <span className="new-tag">Nova</span>}{cardKicker(m)}</span>
+            <span className="showcase-title">{m.title}</span>
+            <span className="showcase-summary">{m.summary}</span>
+            <span className="showcase-meta">
+              <span>{dayLabel(m.at)} · {timeLabel(m.at)}</span><span>{sourceOf(m)}</span>
+              {m.saved && <span className="saved-flag"><Icon name="saved" />Salva</span>}
+            </span>
+          </span>
           {!selectMode && <span className="showcase-chevron" aria-hidden="true"><Icon name="i-chevron" /></span>}
         </button>
         <div className="showcase-body">
@@ -231,9 +193,9 @@ export function Inbox({ category, bot = null, messages, initialFilter = 'all', i
     );
   };
 
-  const shelf = (label: string, list: Msg[], readShelf: boolean, extra = '', note = '') => list.length > 0 && (
+  const shelf = (label: string, list: Msg[], readShelf: boolean, extra = '') => list.length > 0 && (
     <section className={`shelf ${readShelf ? 'read-shelf' : ''} ${extra}`}>
-      <div className="shelf-head">{!readShelf && <span className="pulse" aria-hidden="true" />}<h2>{label}</h2><span className="shelf-count">{list.length}</span>{note && <span className="shelf-note">{note}</span>}</div>
+      <div className="shelf-head">{!readShelf && <span className="pulse" aria-hidden="true" />}<h2>{label}</h2><span className="shelf-count">{list.length}</span></div>
       <div className="shelf-grid">{list.map(card)}</div>
     </section>
   );
@@ -242,12 +204,12 @@ export function Inbox({ category, bot = null, messages, initialFilter = 'all', i
     <section className={`inbox${selectMode ? ' selecting' : ''}`}>
       <div className="inbox-head">
         <h1>{title}</h1>
-        {category === 'job' && <Link className="filter-btn apps-link" to={APPLICATIONS_PATH}>Painel de candidaturas</Link>}
         <span className="inbox-count">
           {category === 'archived' ? plural(visible.length, 'mensagem arquivada', 'mensagens arquivadas') : `${plural(visible.length, 'mensagem', 'mensagens')} · ${plural(unread, 'nova', 'novas')}`}
         </span>
       </div>
       <div className="inbox-tools">
+        {/* Busca e ordem na mesma linha: a ordem é um botão quadrado que alterna recentes/antigas. */}
         <div className="search-row">
           <label className="search-wrap">
             <span className="sr-only">Buscar mensagens</span><Icon name="i-search" />
@@ -286,10 +248,9 @@ export function Inbox({ category, bot = null, messages, initialFilter = 'all', i
       <div>
         {visible.length > 0 ? (
           <>
-            {shelf('Sua lista de desejos', wishlist, false, 'wish-shelf', 'Jogos que você quer, em promoção agora em qualquer loja')}
             {shelf('Novas', fresh, false)}
             {shelf('Já lidas', seen, true)}
-            {shelf(category === 'job' ? 'Vagas encerradas' : category === 'game' ? 'Ofertas encerradas' : 'Encerradas', ended, true, 'ended-shelf')}
+            {shelf('Ofertas encerradas', ended, true, 'ended-shelf')}
           </>
         ) : (
           <div className="empty">

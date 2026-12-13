@@ -1,16 +1,32 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+
 const DEFAULT_HISTORY_LIMIT = 5000;
 
-export async function loadHistory(store, name, legacyPath) {
-  const raw = await store.load(name, legacyPath);
-  const sent = normalizeSent(raw);
+export async function loadHistory(filePath) {
+  try {
+    const raw = await readFile(filePath, 'utf8');
+    const parsed = raw.trim() === '' ? [] : JSON.parse(raw);
+    const sent = normalizeSent(parsed);
 
-  return {
-    store,
-    name,
-    sent,
-    sentSet: new Set(sent),
-    needsSave: !isCanonicalHistory(raw, sent)
-  };
+    return {
+      filePath,
+      sent,
+      sentSet: new Set(sent),
+      needsSave: !isCanonicalHistory(parsed, sent)
+    };
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      console.warn(`Historico invalido em ${filePath}; recriando arquivo.`);
+    }
+
+    return {
+      filePath,
+      sent: [],
+      sentSet: new Set(),
+      needsSave: true
+    };
+  }
 }
 
 export function wasSent(history, id) {
@@ -53,7 +69,12 @@ export async function saveHistory(history) {
     return;
   }
 
-  await history.store.save(history.name, { sent: history.sent });
+  await mkdir(dirname(history.filePath), { recursive: true });
+  await writeFile(
+    history.filePath,
+    `${JSON.stringify({ sent: history.sent }, null, 2)}\n`,
+    'utf8'
+  );
   history.needsSave = false;
 }
 
@@ -81,7 +102,7 @@ function normalizeSent(value) {
 }
 
 function isCanonicalHistory(value, sent) {
-  return Boolean(
+  return (
     value &&
     !Array.isArray(value) &&
     Array.isArray(value.sent) &&

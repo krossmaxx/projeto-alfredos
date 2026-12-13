@@ -1,3 +1,4 @@
+// Os blocos e atributos são limitados para manter o custo de parsing previsível.
 export function parseCsprojPackages(content) {
   const result = [];
   for (const match of content.matchAll(/<PackageReference\b([^>]{0,2000})>/g)) {

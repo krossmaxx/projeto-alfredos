@@ -1,3 +1,4 @@
+// Integração com o app Android (Capacitor). No navegador, tudo aqui vira no-op.
 import { Capacitor } from '@capacitor/core';
 import { App as NativeApp } from '@capacitor/app';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
@@ -6,6 +7,7 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 
 export const isNative = Capacitor.isNativePlatform();
 
+/** Converte alfredos://m/{id} (ou alfredos://caixa/gamer, alfredos://ajustes) numa rota do app; null se não for nossa. */
 export function routeFromDeepLink(url: string): string | null {
   let parsed: URL;
   try {
@@ -21,6 +23,7 @@ export function routeFromDeepLink(url: string): string | null {
   return null;
 }
 
+/** Avisa quando o app volta do segundo plano, com quanto tempo ficou fora (ms). */
 export function onAppResume(callback: (awayMs: number) => void): () => void {
   if (!isNative) return () => {};
   let leftAt = 0;
@@ -32,10 +35,12 @@ export function onAppResume(callback: (awayMs: number) => void): () => void {
   return () => { handle.then((h) => h.remove()).catch(() => {}); };
 }
 
+/** Vibração curta ao concluir uma ação (lida, salva, arquivada). */
 export function tapFeedback() {
   if (isNative) Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
 }
 
+/** Ícones da barra de status claros no tema escuro e escuros no tema claro. */
 export function syncStatusBar(theme: 'dark' | 'light') {
   if (isNative) StatusBar.setStyle({ style: theme === 'dark' ? Style.Dark : Style.Light }).catch(() => {});
 }
@@ -48,9 +53,11 @@ let launchHandled = false;
 
 interface NativeHandlers {
   navigate: (path: string) => void;
+  /** Volta uma tela; devolve false quando já está no início. */
   back: () => boolean;
 }
 
+/** Liga os links alfredos:// e o botão voltar do Android. Devolve a função de desligar. */
 export function listenNative({ navigate, back }: NativeHandlers): () => void {
   if (!isNative) return () => {};
   const subs = [
@@ -62,6 +69,7 @@ export function listenNative({ navigate, back }: NativeHandlers): () => void {
       if (!back()) NativeApp.minimizeApp().catch(() => {});
     })
   ];
+  // App aberto a partir de um link (frio): segue para a rota do link, uma vez só por processo.
   if (!launchHandled) {
     launchHandled = true;
     NativeApp.getLaunchUrl().then((launch) => {

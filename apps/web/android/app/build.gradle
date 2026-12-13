@@ -7,23 +7,18 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
-def appVersionName = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
-def appVersionCode = providers.exec {
-    commandLine 'git', 'rev-list', '--count', 'HEAD'
-    ignoreExitValue = true
-}.standardOutput.asText.get().trim()
-appVersionCode = appVersionCode.isInteger() ? appVersionCode.toInteger() : 1
-
 android {
     namespace = "dev.rencaldas.alfredos"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "dev.rencaldas.alfredos"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode appVersionCode
-        versionName appVersionName
+        versionCode 1
+        versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
@@ -41,21 +36,13 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.biometric:biometric:1.1.0"
+    // Push: o plugin do Google só é aplicado quando existe app/google-services.json (fica fora do git).
     implementation platform("com.google.firebase:firebase-bom:35.3.0")
     implementation "com.google.firebase:firebase-messaging"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
-}
-
-def versionedDebugApk = tasks.register('versionedDebugApk', Copy) {
-    from(layout.buildDirectory.file('outputs/apk/debug/app-debug.apk'))
-    into(rootProject.file('apks'))
-    rename { "alfredos-${appVersionName}-build${appVersionCode}.apk" }
-}
-tasks.configureEach { task ->
-    if (task.name == 'assembleDebug') task.finalizedBy(versionedDebugApk)
 }
 
 apply from: 'capacitor.build.gradle'

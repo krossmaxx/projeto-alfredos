@@ -1,3 +1,7 @@
+// Alfredo Jornalista -> app: converte uma notícia já curada (e enviada ao Telegram)
+// para o contrato de mensagens. Notícias têm prioridade baixa: no celular viram
+// uma notificação silenciosa por rodada (docs/plano-app.md).
+
 import { clip, sourceKeyFor } from './app-inbox.mjs';
 
 const toIso = (value) => {
@@ -32,16 +36,8 @@ export function buildNewsMessage(item) {
       comments: discussion ? count(item.comments) : undefined,
       points: count(item.points),
       published_at: toIso(item.publishedAt),
-      media: item.image ? [{ url: item.image, type: 'image', alt: title }] : undefined,
-      attachments: otherSources(item.outrasFontes)
+      // Imagem oficial da matéria (do feed ou da própria página), quando houver.
+      media: item.image ? [{ url: item.image, type: 'image', alt: title }] : undefined
     }
   };
-}
-
-function otherSources(list) {
-  const links = (Array.isArray(list) ? list : [])
-    .filter((other) => other?.link && /^https?:\/\//.test(other.link))
-    .slice(0, 6)
-    .map((other) => ({ title: clip(`${other.source}: ${other.title}`, 200), url: other.link, type: 'cobertura' }));
-  return links.length ? links : undefined;
 }

@@ -30,6 +30,7 @@ export function Login() {
     setError(BIO_MESSAGES[result] ?? '');
   }, []);
 
+  // Com login guardado, abre a janela da digital sozinho uma vez; depois, só pelo botão.
   useEffect(() => {
     if (started.current) return;
     started.current = true;
@@ -51,6 +52,7 @@ export function Login() {
       setPassword('');
       return;
     }
+    // No app: oferece a digital uma vez. A pergunta continua mesmo depois que esta tela sai.
     if ((await afterPasswordLogin(login)) === 'offer') {
       markBiometricOffered();
       const yes = await confirm({

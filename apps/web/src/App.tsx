@@ -13,7 +13,6 @@ import { Dashboard, Host } from './components/Dashboard';
 import { Inbox } from './components/Inbox';
 import { Login } from './components/Login';
 import { Settings } from './components/Settings';
-import { Applications } from './components/Applications';
 import { Icon } from './components/ui';
 
 type Theme = 'dark' | 'light';
@@ -23,13 +22,13 @@ function useTheme(): [Theme, () => void] {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#1b2636' : '#f4f7fc');
-    try { localStorage.setItem('alfredos.theme', theme); } catch {}
+    try { localStorage.setItem('alfredos.theme', theme); } catch { /* modo privado */ }
     syncStatusBar(theme);
   }, [theme]);
   return [theme, () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))];
 }
 
-function Screen({ category }: { category: Category | 'message' | 'settings' | 'applications' }) {
+function Screen({ category }: { category: Category | 'message' | 'settings' }) {
   const [theme, toggleTheme] = useTheme();
   const client = useQueryClient();
   const inbox = useInbox();
@@ -40,13 +39,14 @@ function Screen({ category }: { category: Category | 'message' | 'settings' | 'a
 
   const openId = category === 'message' && id ? decodeURIComponent(id) : null;
   const openMsg = openId ? inbox.messages.find((m) => m.id === openId) : undefined;
-  const resolved: Category | 'settings' | 'applications' = category === 'message' ? (openMsg?.archived ? 'archived' : 'all') : category;
+  const resolved: Category | 'settings' = category === 'message' ? (openMsg?.archived ? 'archived' : 'all') : category;
   const listBot = resolved === 'saved' || resolved === 'archived' ? botFromSlug(search.get('alfredo')) : null;
   const inboxReady = !inbox.isPending && !inbox.isError && !isDemo;
   useWidgetSync(inbox.messages, inboxReady);
 
   const signOut = async () => {
     clearWidgets();
+    // Antes de sair, enquanto ainda há sessão: este celular para de receber avisos da conta.
     await unregisterPush();
     await supabase.auth.signOut();
     client.clear();
@@ -66,8 +66,6 @@ function Screen({ category }: { category: Category | 'message' | 'settings' | 'a
         <button className="primary-btn" type="button" onClick={() => inbox.refetch()}>Tentar de novo</button>
       </div>
     );
-  } else if (resolved === 'applications') {
-    content = <Applications messages={inbox.messages} />;
   } else if (resolved === 'dashboard') {
     content = <Dashboard messages={inbox.messages} runs={runs.data ?? []} />;
   } else {
@@ -90,9 +88,11 @@ function InboxRoute() {
   return category ? <Screen category={category} /> : <Navigate to="/caixa" replace />;
 }
 
+/** Botão voltar e links alfredos:// no app Android. */
 function useNativeBridge() {
   const navigate = useNavigate();
   const location = useLocation();
+  // Refs: os ouvintes nativos são registrados uma vez e leem sempre a rota atual.
   const nav = useRef(navigate);
   const path = useRef(location.pathname);
   nav.current = navigate;
@@ -100,6 +100,7 @@ function useNativeBridge() {
   useEffect(() => listenNative({
     navigate: (to) => nav.current(to),
     back: () => {
+      // Primeiro fecha o cartão aberto, como o Esc no PC.
       const dialog = document.querySelector<HTMLDialogElement>('dialog[open]');
       if (dialog) {
         dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
@@ -123,9 +124,12 @@ export function App() {
   useNativeBridge();
   useEffect(() => { if (session !== undefined) hideSplash(); }, [session]);
   useEffect(() => { syncGithubOnce(); }, []);
+  // Com login no app: registra o aparelho para o push (na primeira vez, pede a permissão).
+  // Na demonstração a sessão é um objeto vazio, sem usuário.
   const userId = session?.user?.id;
   useEffect(() => { if (userId && !isDemo) startPush(); }, [userId]);
   if (session === undefined) return null;
+  // A sessão fica salva: o login só aparece quando ela cai, e aí a digital entra no lugar da senha.
   if (!session) return <Login />;
   return (
     <Routes>
@@ -134,7 +138,6 @@ export function App() {
       <Route path="/caixa/:slug" element={<InboxRoute />} />
       <Route path="/m/:id" element={<Screen category="message" />} />
       <Route path="/ajustes" element={<Screen category="settings" />} />
-      <Route path="/candidaturas" element={<Screen category="applications" />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

@@ -1,3 +1,4 @@
+// Exemplos válidos de cada tipo de mensagem, usados pelos testes.
 const base = (bot, kind, payload, extra = {}) => ({
   schema_version: 1, bot, kind, source_key: `${kind}:abc123`, title: 'Título', summary: 'Resumo', payload, ...extra
 });

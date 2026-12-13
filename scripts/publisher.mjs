@@ -1,4 +1,8 @@
-import { MAX_STATE_BYTES, validateRequest } from '../supabase/functions/_shared/contract.mjs';
+// Cliente dos bots para a função `ingest` do Supabase.
+// Valida a mensagem localmente (falha rápido e sem gastar chamada), assina cada tentativa
+// com um timestamp novo e só repete em erros temporários (rede, 429, 5xx).
+
+import { validateRequest } from '../supabase/functions/_shared/contract.mjs';
 import { signBody } from '../supabase/functions/_shared/signature.mjs';
 import { withRetry } from './retry.mjs';
 
@@ -11,6 +15,9 @@ export class PublishError extends Error {
   }
 }
 
+/**
+ * @param {{ url: string, secret: string, fetchImpl?: typeof fetch, retries?: number, timeoutMs?: number }} options
+ */
 export function createPublisher({ url, secret, fetchImpl = fetch, retries = 3, timeoutMs = 20000 }) {
   if (!url || !/^https:\/\//.test(url)) throw new Error('ALFREDOS_INGEST_URL precisa ser uma URL https.');
   if (!secret || secret.length < 32) throw new Error('ALFREDOS_INGEST_SECRET precisa ter ao menos 32 caracteres.');
@@ -21,9 +28,6 @@ export function createPublisher({ url, secret, fetchImpl = fetch, retries = 3, t
       throw new PublishError('Mensagem fora do contrato.', { status: 422, details: validation.errors });
     }
     const body = JSON.stringify(request);
-    if (Buffer.byteLength(body) > MAX_STATE_BYTES) {
-      throw new PublishError(`Pedido grande demais (${Buffer.byteLength(body)} bytes).`, { status: 413 });
-    }
 
     return withRetry(async () => {
       const headers = { 'content-type': 'application/json', ...(await signBody(secret, body)) };
@@ -45,10 +49,11 @@ export function createPublisher({ url, secret, fetchImpl = fetch, retries = 3, t
   }
 
   return {
+    /** Publica uma mensagem. Repetir a mesma source_key devolve o mesmo id com created=false. */
     publish: (message) => send({ op: 'publish', message }),
+    /** Marca como encerrada (ex.: jogo cuja promoção acabou). */
     expire: (bot, sourceKey) => send({ op: 'expire', bot, source_key: sourceKey }),
-    recordRun: (run) => send({ op: 'run', run }),
-    getState: (bot, name) => send({ op: 'state_get', bot, name }),
-    putState: (bot, name, value) => send({ op: 'state_put', bot, name, value })
+    /** Registra início ou fim de uma execução do bot. */
+    recordRun: (run) => send({ op: 'run', run })
   };
 }

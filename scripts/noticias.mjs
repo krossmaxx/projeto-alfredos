@@ -15,6 +15,10 @@ export async function loadNoticiasConfig(filePath) {
   return config;
 }
 
+/**
+ * Busca todas as fontes em paralelo. Uma fonte fora do ar nao derruba as outras;
+ * so falha se nenhuma responder.
+ */
 export async function collectNews(config, { now = new Date() } = {}) {
   const fontes = config.fontes.filter((fonte) => fonte.ativa !== false);
   const results = await Promise.allSettled(fontes.map((fonte) => fetchSource(fonte, config, now)));
@@ -105,6 +109,10 @@ async function fetchText(url) {
 const ARTICLE_TIMEOUT_MS = 8000;
 const ARTICLE_MAX_BYTES = 600_000;
 
+/**
+ * Imagem de destaque declarada pela própria página (og:image ou twitter:image).
+ * Lê só o começo do HTML, onde ficam as metatags. Devolve undefined se não achar.
+ */
 export function extractMetaImage(html, baseUrl) {
   const metas = Array.from(String(html).matchAll(/<meta\b[^>]*>/gi), (match) => match[0]);
   const read = (tag, name) => tag.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, 'i'))?.[1];
@@ -116,6 +124,7 @@ export function extractMetaImage(html, baseUrl) {
   return undefined;
 }
 
+/** Busca a página da matéria e devolve a imagem de destaque, sem nunca lançar erro. */
 export async function findArticleImage(url, { fetchImpl = fetch, timeoutMs = ARTICLE_TIMEOUT_MS } = {}) {
   if (!safeImageUrl(url)) return undefined;
   const controller = new AbortController();
@@ -142,6 +151,10 @@ export async function findArticleImage(url, { fetchImpl = fetch, timeoutMs = ART
   }
 }
 
+/**
+ * Id usado no historico: o link normalizado. Assim a mesma materia vinda de duas fontes
+ * (ex.: Hacker News e o blog oficial) e enviada uma vez so.
+ */
 export function newsId(item) {
   return normalizeUrl(item.link) || item.id;
 }
@@ -176,6 +189,7 @@ export function stripTracking(value) {
   }
 }
 
+// Rodape padrao do WordPress ("The post X appeared first on Y."), que so repete o titulo.
 export function stripFeedBoilerplate(value) {
   return String(value ?? '').replace(/\s*The post .+ appeared first on .+$/i, '').trim();
 }

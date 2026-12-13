@@ -1,8 +1,6 @@
+// Detalhe aberto em formato de matéria: linha fina, ficha, seções curtas e ações no rodapé.
 import type { ReactNode } from 'react';
-import { Link } from 'react-router';
-import { alertCount, deadlineLabel, endsLabel, gameCta, isAlertGroup, isHistoricalLow, isSale, isWishlist, jobSource, severityLabel, storeOffers, type Msg, type StateField } from '../lib/model';
-import { APPLICATIONS_PATH } from '../lib/routes';
-import { ApplicationPicker } from './Applications';
+import { endsLabel, gameCta, isSale, severityLabel, type Msg, type StateField } from '../lib/model';
 import { Icon, useToast } from './ui';
 
 const Facts = ({ rows }: { rows: [string, ReactNode][] }) => (
@@ -66,49 +64,12 @@ function body(m: Msg): { content: ReactNode; cta: ReactNode } {
         cta: <Cta url={p.url} text="Ler a matéria completa" note={p.source ? `Fonte: ${p.source}` : undefined} />
       };
     case 'game':
-      if (isWishlist(m)) {
-        const offers = storeOffers(m);
-        return {
-          content: (
-            <>
-              <Facts rows={[
-                ['Melhor preço', p.price ? `${p.price}${p.store ? ` na ${p.store}` : ''}` : undefined],
-                ['Preço normal', p.regular_price],
-                ['Desconto', p.discount ? `${p.discount}%` : undefined],
-                ['Histórico de preço', isHistoricalLow(m) ? 'Menor preço já visto' : undefined],
-                ['Situação', m.expired ? 'Promoção encerrada' : 'Em promoção']
-              ]} />
-              {offers.length > 0 && (
-                <Section title={offers.length > 1 ? 'Lojas com promoção agora' : 'Loja com promoção agora'}>
-                  <ul className="store-offers">
-                    {offers.map((offer, index) => (
-                      <li key={`${offer.store}-${offer.url}`} className={index === 0 ? 'best' : undefined}>
-                        <span className="store-name">{offer.store}{index === 0 && offers.length > 1 && <em>mais barato</em>}</span>
-                        <span className="store-price">
-                          <strong>{offer.price}</strong>
-                          {offer.discount ? <b>-{offer.discount}%</b> : null}
-                          {offer.regular_price && <s>{offer.regular_price}</s>}
-                        </span>
-                        {!m.expired && <a href={offer.url} target="_blank" rel="noopener noreferrer" aria-label={`Ver a oferta na ${offer.store}`}>Ver<Icon name="i-external" /></a>}
-                      </li>
-                    ))}
-                  </ul>
-                </Section>
-              )}
-            </>
-          ),
-          cta: m.expired
-            ? <Cta note="A promoção terminou; o jogo continua na sua lista de desejos e volta aqui na próxima promoção." />
-            : <Cta url={p.url} text={gameCta(m)} note="Jogo da sua lista de desejos da Steam. Preços via IsThereAnyDeal e Steam; podem mudar a qualquer momento." />
-        };
-      }
       if (isSale(m)) {
         return {
           content: <Facts rows={[
             ['Preço', p.price],
             ['Preço normal', p.regular_price],
             ['Desconto', p.discount ? `${p.discount}%` : undefined],
-            ['Histórico de preço', isHistoricalLow(m) ? 'Menor preço já visto' : undefined],
             ['Avaliação na Steam', p.rating !== undefined ? `${p.rating}% positivas${p.reviews ? ` (${new Intl.NumberFormat('pt-BR').format(p.reviews)} análises)` : ''}` : undefined],
             ['Metacritic', p.metacritic ? String(p.metacritic) : undefined],
             ['Loja', p.store],
@@ -126,35 +87,6 @@ function body(m: Msg): { content: ReactNode; cta: ReactNode } {
           : <Cta url={p.url} text={gameCta(m)} note="Grátis por tempo limitado" />
       };
     case 'security_alert': {
-      if (isAlertGroup(m)) {
-        return {
-          content: (
-            <>
-              <Facts rows={[['Repositório', p.repository], ['Total', `${alertCount(m)} alertas`]]} />
-              <Section title="Alertas deste repositório">
-                <ul className="alert-list">
-                  {(p.alerts ?? []).map((item: Record<string, string>, index: number) => {
-                    const vuln = item.alert_type !== 'update';
-                    const versions = vuln
-                      ? `${item.installed_version ?? '?'} → ${item.fixed_version || 'ver o alerta'}`
-                      : `${item.installed_version ?? '?'} → ${item.latest_version ?? '?'}`;
-                    return (
-                      <li key={`${item.dependency}-${index}`}>
-                        <span className={`alert-kind ${vuln ? 'vuln' : 'update'}`}>{vuln ? severityLabel(item.severity) : `Atualização ${item.update_type ?? ''}`.trim()}</span>
-                        <strong>{item.dependency}</strong>
-                        <span className="alert-meta">{[item.ecosystem, versions, item.file].filter(Boolean).join(' · ')}</span>
-                        {item.advisory_url && <a href={item.advisory_url} target="_blank" rel="noreferrer">Ver o alerta</a>}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </Section>
-              {p.recommendation && <Section title="O que fazer"><p>{p.recommendation}</p></Section>}
-            </>
-          ),
-          cta: <Cta url={p.repository_url || p.advisory_url} text={p.repository_url ? 'Abrir o repositório' : 'Ver o alerta mais grave'} />
-        };
-      }
       const vulnerability = p.alert_type !== 'update';
       return {
         content: (
@@ -189,24 +121,13 @@ function body(m: Msg): { content: ReactNode; cta: ReactNode } {
             )}
           </>
         ),
-        cta: <Cta note="Os alertas novos desta auditoria chegam em mensagens próprias, uma por repositório." />
+        cta: <Cta note="Os alertas novos desta auditoria chegam como mensagens separadas." />
       };
     default:
       return {
         content: (
           <>
-            <Facts rows={[
-              ['Empresa', p.company], ['Modelo', p.work_mode], ['Local', p.location], ['Contrato', p.contract_type],
-              ['Aderência', p.score !== undefined ? `${p.score}/10` : undefined], ['Anunciada em', jobSource(m)],
-              ['Inscrições', deadlineLabel(m)?.replace(/^Inscrições até/, 'Até').replace(/^Inscrições encerradas/, 'Encerradas')], ['Situação', m.expired ? 'Vaga encerrada' : undefined]
-            ]} />
-            <Section title="Sua candidatura">
-              <ApplicationPicker m={m} />
-              <p className="app-picker-note">
-                {m.application ? 'Toque de novo na situação marcada para desfazer.' : 'Marque quando se candidatar para acompanhar esta vaga.'}{' '}
-                <Link to={APPLICATIONS_PATH}>Ver todas as candidaturas</Link>
-              </p>
-            </Section>
+            <Facts rows={[['Empresa', p.company], ['Modelo', p.work_mode], ['Local', p.location], ['Contrato', p.contract_type], ['Aderência', p.score !== undefined ? `${p.score}/10` : undefined]]} />
             {p.reason && <Section title="Por que combina com você"><p>{p.reason}</p></Section>}
             {p.attention_points?.length > 0 && (
               <Section title="Antes de enviar"><ul className="read-more">{p.attention_points.map((item: string) => <li key={item}>{item}</li>)}</ul></Section>
@@ -220,9 +141,7 @@ function body(m: Msg): { content: ReactNode; cta: ReactNode } {
             )}
           </>
         ),
-        cta: m.expired
-          ? <Cta url={p.url} text="Ver o anúncio" note="O Secretário conferiu e a vaga não aceita mais inscrições." />
-          : <Cta url={p.url} text="Abrir a vaga" />
+        cta: <Cta url={p.url} text="Abrir a vaga" />
       };
   }
 }

@@ -6,6 +6,7 @@ import java.io.File;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+/** O que os widgets mostram: o resumo que o app manda e a configuração do GitHub. */
 final class WidgetStore {
     private static final String PREFS = "alfredos_widgets";
     private static final String SNAPSHOT = "snapshot";
@@ -34,8 +35,10 @@ final class WidgetStore {
         prefs(context).edit().putString(SNAPSHOT, json).apply();
     }
 
+    /** Ao sair da conta: nada de mensagens antigas no widget. */
     static void clearSnapshot(Context context) {
         prefs(context).edit().remove(SNAPSHOT).remove(COVER_URL).apply();
+        //noinspection ResultOfMethodCallIgnored
         coverFile(context).delete();
     }
 
@@ -80,6 +83,7 @@ final class WidgetStore {
         try {
             prefs(context).edit().putString(GITHUB_CACHE, data.toJson().toString()).apply();
         } catch (JSONException ignored) {
+            // Sem cache: o widget tenta de novo na próxima atualização.
         }
     }
 }

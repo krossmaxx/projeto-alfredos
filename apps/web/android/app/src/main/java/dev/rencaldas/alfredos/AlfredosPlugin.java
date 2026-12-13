@@ -28,6 +28,7 @@ import com.google.firebase.FirebaseApp;
 import com.google.firebase.messaging.FirebaseMessaging;
 import javax.crypto.Cipher;
 
+/** Ponte nativa do app: biometria, cofre da sessão, widgets e permissão de avisos. */
 @CapacitorPlugin(
     name = "Alfredos",
     permissions = { @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }) }
@@ -40,7 +41,9 @@ public class AlfredosPlugin extends Plugin {
     @Override
     public void load() {
         vault = new SecureVault(getContext());
+        // Rearma a atualização do GitHub (alarmes somem quando o aparelho reinicia).
         GitHubRefresh.schedule(getContext());
+        // Os canais de cada Alfredo já aparecem nos ajustes do Android antes do primeiro aviso.
         PushService.ensureChannels(getContext());
         PushService.clearNewsSummary(getContext());
     }
@@ -48,9 +51,11 @@ public class AlfredosPlugin extends Plugin {
     @Override
     protected void handleOnResume() {
         super.handleOnResume();
+        // Abriu o app: o resumo "N notícias novas" recomeça a contar.
         PushService.clearNewsSummary(getContext());
     }
 
+    /** Chave deste aparelho (vinda de register_device): ações da notificação e texto completo de vagas e alertas. */
     @PluginMethod
     public void pushKey(PluginCall call) {
         String key = call.getString("key", "");
@@ -84,6 +89,7 @@ public class AlfredosPlugin extends Plugin {
         call.resolve(quietStatus());
     }
 
+    /** Horário silencioso: liga/desliga, horas de início e fim e se o alerta alto do Sentinela fura. */
     @PluginMethod
     public void setQuietHours(PluginCall call) {
         Context context = getContext();
@@ -95,6 +101,7 @@ public class AlfredosPlugin extends Plugin {
         call.resolve(quietStatus());
     }
 
+    /** Se o Android pode atrasar os avisos para economizar bateria (Samsung costuma fazer isso). */
     @PluginMethod
     public void batteryStatus(PluginCall call) {
         PowerManager power = getContext().getSystemService(PowerManager.class);
@@ -103,13 +110,17 @@ public class AlfredosPlugin extends Plugin {
         call.resolve(out);
     }
 
+    /** Abre a pergunta do Android para tirar o Alfredos da economia de bateria. */
     @PluginMethod
     public void batteryRequest(PluginCall call) {
         Context context = getContext();
+        // Abre a tela do app nas Configurações (lá fica "Bateria"). O pedido direto exigiria uma permissão
+        // que o Play Protect bloqueia em APK instalado fora da loja.
         Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.getPackageName()));
         try {
             getActivity().startActivity(intent);
         } catch (Exception error) {
+            // Aparelho sem essa tela: abre a lista geral de otimização de bateria.
             try {
                 getActivity().startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
             } catch (Exception ignored) {
@@ -120,6 +131,9 @@ public class AlfredosPlugin extends Plugin {
         call.resolve();
     }
 
+    // ---- Push ----
+
+    /** Token deste aparelho no Firebase, para o app registrar no Supabase. */
     @PluginMethod
     public void pushToken(PluginCall call) {
         Context context = getContext();
@@ -140,6 +154,7 @@ public class AlfredosPlugin extends Plugin {
         });
     }
 
+    /** Abre os ajustes de notificação do app, onde cada Alfredo tem o seu canal. */
     @PluginMethod
     public void notificationSettings(PluginCall call) {
         Context context = getContext();
@@ -151,6 +166,9 @@ public class AlfredosPlugin extends Plugin {
         call.resolve();
     }
 
+    // ---- Widgets ----
+
+    /** Recebe o resumo da caixa (ver src/lib/widgets.ts) e redesenha os widgets. */
     @PluginMethod
     public void widgetsUpdate(PluginCall call) {
         JSObject snapshot = call.getObject("snapshot");
@@ -201,6 +219,7 @@ public class AlfredosPlugin extends Plugin {
         call.resolve(out);
     }
 
+    /** Pede ao launcher para colocar o widget na tela inicial (o Android mostra a confirmação). */
     @PluginMethod
     public void widgetsPin(PluginCall call) {
         Class<?> provider = widgetClass(call.getString("kind"));
@@ -215,6 +234,7 @@ public class AlfredosPlugin extends Plugin {
         call.resolve(out);
     }
 
+    /** Usuário do GitHub para o widget e se o gráfico também fica na tela de bloqueio. */
     @PluginMethod
     public void githubConfig(PluginCall call) {
         String user = call.getString("username", "").trim();
@@ -237,6 +257,8 @@ public class AlfredosPlugin extends Plugin {
         call.resolve();
     }
 
+    // ---- Gráfico do GitHub no papel de parede da tela de bloqueio ----
+
     private JSObject wallpaperStatus(String result) {
         Context context = getContext();
         JSObject out = new JSObject();
@@ -253,6 +275,7 @@ public class AlfredosPlugin extends Plugin {
         call.resolve(wallpaperStatus(null));
     }
 
+    /** Liga ou desliga e escolhe a altura do gráfico (top, middle ou bottom). */
     @PluginMethod
     public void lockWallpaper(PluginCall call) {
         Context context = getContext();
@@ -273,6 +296,7 @@ public class AlfredosPlugin extends Plugin {
                     try {
                         WidgetStore.setGithubCache(context, GitHubContributions.fetch(WidgetStore.githubUser(context)));
                     } catch (Exception error) {
+                        // Sem rede: aplica quando a próxima atualização trouxer o gráfico.
                     }
                 }
                 result = LockWallpaper.update(context, true);
@@ -284,6 +308,7 @@ public class AlfredosPlugin extends Plugin {
         }, "alfredos-wallpaper").start();
     }
 
+    /** Foto de fundo, já reduzida pelo app, em base64; sem {@code data}, volta ao fundo do app. */
     @PluginMethod
     public void lockWallpaperPhoto(PluginCall call) {
         Context context = getContext();
@@ -298,6 +323,8 @@ public class AlfredosPlugin extends Plugin {
             call.resolve(wallpaperStatus(LockWallpaper.update(context, true)));
         }, "alfredos-wallpaper").start();
     }
+
+    // ---- Permissão de avisos (Android 13+) ----
 
     @PluginMethod
     public void notificationsStatus(PluginCall call) {
@@ -394,6 +421,7 @@ public class AlfredosPlugin extends Plugin {
         });
     }
 
+    /** Só confirma que é o dono (usado ao voltar para o app depois de um tempo). */
     @PluginMethod
     public void biometricConfirm(PluginCall call) {
         prompt(call, null, result -> call.resolve());
@@ -427,6 +455,7 @@ public class AlfredosPlugin extends Plugin {
                     boolean lockout = code == BiometricPrompt.ERROR_LOCKOUT || code == BiometricPrompt.ERROR_LOCKOUT_PERMANENT;
                     call.reject(message.toString(), cancelled ? "cancel" : lockout ? "lockout" : "error");
                 }
+                // onAuthenticationFailed: uma tentativa errada; a janela continua aberta para tentar de novo.
             });
             BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
                 .setTitle(title)

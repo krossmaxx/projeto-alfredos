@@ -1,13 +1,12 @@
 import { Buffer } from 'node:buffer';
 import { loadHistory, markSent, saveHistory, uniqueUnsent } from './history.mjs';
-import { createStateStore } from './state-store.mjs';
-import { hashAlertId } from './sentinela-security.mjs';
+import { escapeHtml, hashAlertId } from './sentinela-security.mjs';
 import { parseCsprojPackages, parsePomDependencies } from './sentinela-xml.mjs';
-import { boolEnv, numberEnv, optionalEnv, requireEnv } from './env.mjs';
+import { optionalEnv, requireEnv, sendTelegramMessage, telegramEnabled } from './telegram.mjs';
 import { createInbox } from './app-inbox.mjs';
-import { buildAlertMessages, buildReportMessage } from './sentinela-inbox.mjs';
+import { buildAlertMessage, buildReportMessage } from './sentinela-inbox.mjs';
 
-const LEGACY_HISTORY = '.github/state/sentinela-history.json';
+const HISTORY_PATH = '.github/state/sentinela-history.json';
 const DEFAULT_MAX_REPOS = 100;
 const DEFAULT_MAX_ALERTS = 25;
 const DEFAULT_MAX_DEPENDENCIES_PER_REPO = 800;
@@ -16,20 +15,44 @@ const OSV_BATCH_SIZE = 1000;
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const GITHUB_API = 'https://api.github.com';
 
+const botToken = optionalEnv(
+  'ALFREDO_SENTINELA_BOT_TOKEN',
+  optionalEnv('TELEGRAM_SENTINELA_BOT_TOKEN', process.env.TELEGRAM_BOT_TOKEN)
+);
+const chatId = optionalEnv(
+  'ALFREDO_SENTINELA_BOT_CHAT_ID',
+  optionalEnv('TELEGRAM_SENTINELA_CHAT_ID', process.env.TELEGRAM_CHAT_ID)
+);
 const githubToken = optionalEnv('ALFREDO_SENTINELA_GITHUB_TOKEN', process.env.GITHUB_TOKEN);
 const maxRepos = numberEnv('SENTINELA_MAX_REPOS', DEFAULT_MAX_REPOS);
 const maxAlerts = numberEnv('SENTINELA_MAX_ALERTS', DEFAULT_MAX_ALERTS);
 const maxDependenciesPerRepo = numberEnv('SENTINELA_MAX_DEPENDENCIES_PER_REPO', DEFAULT_MAX_DEPENDENCIES_PER_REPO);
 const includeArchived = boolEnv('SENTINELA_INCLUDE_ARCHIVED', false);
 const updateMajorGap = numberEnv('SENTINELA_UPDATE_MAJOR_GAP', DEFAULT_UPDATE_MAJOR_GAP);
+const telegramOn = telegramEnabled();
+
+if (telegramOn && !botToken) {
+  requireEnv('ALFREDO_SENTINELA_BOT_TOKEN');
+}
+
+if (telegramOn && !chatId) {
+  requireEnv('ALFREDO_SENTINELA_BOT_CHAT_ID');
+}
+
 if (!githubToken) {
   requireEnv('ALFREDO_SENTINELA_GITHUB_TOKEN');
 }
 
-const inbox = createInbox('sentinela');
+// Modo duplo: o Telegram segue como canal principal e o app recebe o relatório e os alertas;
+// falhas do app só geram aviso anônimo. Com TELEGRAM_ENABLED=false o app é o único canal e falhar
+// nele derruba a execução (ver app-inbox.mjs). Se o bot quebrar no meio, a execução fica como
+// "running" no app e o Actions mostra a falha.
+if (!telegramOn) console.log('[telegram] desligado (TELEGRAM_ENABLED=false); o app é o único canal.');
+const inbox = createInbox('sentinela', { strict: !telegramOn });
 await inbox.startRun();
 
-const history = await loadHistory(createStateStore('sentinela'), 'alertas-enviados', LEGACY_HISTORY);
+const history = await loadHistory(HISTORY_PATH);
+// A chave ja existe como secret do workflow. IDs antigos em texto puro sao descartados.
 const safeHistory = history.sent.filter((id) => /^[a-f0-9]{64}$/.test(id));
 if (safeHistory.length !== history.sent.length) {
   history.sent = safeHistory;
@@ -60,7 +83,7 @@ for (const repo of selectedRepositories) {
       outdated: [],
       errors: [error.message]
     });
-    console.warn('Falha ao auditar um repositório; detalhes só no relatório do app.');
+    console.warn('Falha ao auditar um repositório; detalhes enviados apenas ao Telegram.');
   }
 }
 
@@ -101,11 +124,15 @@ const alertCandidates = [...criticalAlerts, ...vulnerableAlerts, ...outdatedAler
 const unsentAlerts = uniqueUnsent(alertCandidates, history, hashedAlertId).slice(0, maxAlerts);
 
 const summary = buildSummary({ audits, allDependencies, vulnerableAlerts, outdatedAlerts, selectedRepositories });
+if (telegramOn) {
+  await sendTelegramMessage({ botToken, chatId, text: buildTelegramReport(summary, unsentAlerts) });
+}
+
+// Publica antes de marcar: sem Telegram, uma falha aqui não pode tirar os alertas da fila.
 const runKey = `${process.env.GITHUB_RUN_ID || Date.now()}-${process.env.GITHUB_RUN_ATTEMPT || 1}`;
-const alertMessages = buildAlertMessages(unsentAlerts.map(toAppAlert));
 await inbox.publish(buildReportMessage({ ...summary, newAlerts: unsentAlerts.length }, { runKey }));
-for (const message of alertMessages) {
-  await inbox.publish(message);
+for (const alert of unsentAlerts) {
+  await inbox.publish(buildAlertMessage(toAppAlert(alert)));
 }
 
 for (const alert of unsentAlerts) {
@@ -113,12 +140,14 @@ for (const alert of unsentAlerts) {
 }
 
 await saveHistory(history);
-console.log(`Relatório gerado. Repositórios: ${selectedRepositories.length}. Alertas novos: ${unsentAlerts.length}, em ${alertMessages.length} mensagem(ns).`);
-console.log(`[app] ${inbox.stats.created} nova(s), ${inbox.stats.errors} erro(s).`);
+console.log(`Relatório ${telegramOn ? 'enviado' : 'gerado'}. Repositórios: ${selectedRepositories.length}. Alertas novos: ${unsentAlerts.length}.`);
+if (inbox.enabled) {
+  console.log(`[app] ${inbox.stats.created} nova(s), ${inbox.stats.errors} erro(s).`);
+}
 await inbox.finishRun('success', {
   evaluated: alertCandidates.length,
   published: inbox.stats.created,
-  skipped: alertMessages.length + 1 - inbox.stats.published
+  skipped: unsentAlerts.length + 1 - inbox.stats.published
 });
 
 function toAppAlert(alert) {
@@ -495,6 +524,73 @@ function buildSummary({ audits, allDependencies, vulnerableAlerts, outdatedAlert
   };
 }
 
+function buildTelegramReport(summary, alerts) {
+  const lines = [
+    '🛡️ <b>Alfredo Sentinela</b>',
+    '<i>Relatório de Segurança</i>',
+    '',
+    `📂 <b>Repositórios analisados:</b> ${summary.repositories}`,
+    `📦 <b>Dependências verificadas:</b> ${summary.dependencies}`,
+    `🌐 <b>Ecossistemas detectados:</b> ${summary.ecosystems.join(', ') || 'nenhum'}`,
+    `🚨 <b>Projetos com vulnerabilidades críticas:</b> ${summary.criticalProjects}`,
+    `⚠️ <b>Projetos com vulnerabilidades:</b> ${summary.vulnerableProjects}`,
+    `⬆️ <b>Projetos com atualizações:</b> ${summary.outdatedProjects}`,
+    `🛑 <b>Vulnerabilidades encontradas:</b> ${summary.vulnerabilities} (${summary.criticalVulnerabilities} críticas ou exploradas)`,
+    `🔄 <b>Atualizações relevantes:</b> ${summary.updates}`,
+    ''
+  ];
+
+  if (alerts.length === 0) {
+    lines.push('Nenhum alerta inédito para enviar nesta execução.');
+  } else {
+    lines.push('Alertas inéditos:');
+    for (const alert of alerts) {
+      lines.push('', formatAlert(alert));
+    }
+  }
+
+  if (summary.errors.length > 0) {
+    lines.push('', 'Repositórios com erro de auditoria:');
+    for (const error of summary.errors.slice(0, 5)) {
+      lines.push(`- ${escapeHtml(error)}`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
+function formatAlert(alert) {
+  if (alert.vulnerability) {
+    const dep = alert.dependency;
+    const vulnerability = alert.vulnerability;
+    const fixed = fixedVersions(vulnerability, dep);
+    const severity = highestSeverity(vulnerability);
+    const aliases = [vulnerability.id, ...(vulnerability.aliases || [])].filter(Boolean).join(', ');
+    return [
+      `- [${escapeHtml(severity)}] ${escapeHtml(alert.repo.full_name)}`,
+      `  Dependência: ${escapeHtml(dep.name)} (${escapeHtml(dep.ecosystem)})`,
+      `  Versão instalada: ${escapeHtml(dep.version)}`,
+      `  Versão que corrige: ${escapeHtml(fixed || 'verificar advisory')}`,
+      `  Vulnerabilidade: ${escapeHtml(aliases)}`,
+      `  Arquivo: ${escapeHtml(dep.file)}`,
+      `  Recomendação: atualizar ${escapeHtml(dep.name)}${fixed ? ` para ${escapeHtml(fixed)} ou superior` : ' para a versão segura indicada pelo mantenedor'}.`
+    ].join('\n');
+  }
+
+  const dep = alert.dependency;
+  return [
+    `🚨 <b>[UPDATE]</b> ${escapeHtml(alert.repo.full_name)}`,
+    `🔗 <a href="${escapeHtml(alert.repo.html_url)}">Abrir repositório</a>`,
+    ``,
+    `📦 <b>Dependência:</b> ${escapeHtml(dep.name)} (${escapeHtml(dep.ecosystem)})`,
+    `📌 <b>Versão instalada:</b> <code>${escapeHtml(dep.version)}</code>`,
+    `🆕 <b>Última versão:</b> <code>${escapeHtml(dep.latestVersion)}</code>`,
+    `📈 <b>Tipo:</b> <b>${escapeHtml(alert.update.kind.toUpperCase())}</b>`,
+    `📄 <b>Arquivo:</b> <code>${escapeHtml(dep.file)}</code>`,
+    `💡 <b>Recomendação:</b> Planejar atualização e validar testes do projeto.`
+  ].join('\n');
+}
+
 function fixedVersions(vulnerability, dependency) {
   const ranges = vulnerability.affected
     ?.filter((affected) => affected.package?.name === dependency.name)
@@ -754,4 +850,16 @@ function safeJson(content) {
   } catch {
     return {};
   }
+}
+
+function numberEnv(name, fallback) {
+  const value = optionalEnv(name, '');
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function boolEnv(name, fallback) {
+  const value = optionalEnv(name, '');
+  if (!value) return fallback;
+  return ['1', 'true', 'sim', 'yes'].includes(value.toLowerCase());
 }
